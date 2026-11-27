@@ -166,12 +166,13 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
 
     if (!uniqueItems.size && lastError) {
       console.error("2GIS search failed in all requested regions", { code: lastError, detail: lastDetail });
-      return res.status(502).json({ error: "2GIS не выполнил поиск", code: lastError });
+      return res.status(502).json({ error: "2GIS не выполнил поиск", code: lastError, detail: lastDetail });
     }
 
     const items = Array.from(uniqueItems.values()).map(item => {
       const contacts = (item.contact_groups || []).flatMap(group => group.contacts || []);
       const phone = contacts.find(contact => contact.type === "phone");
+      const email = contacts.find(contact => contact.type === "email");
       const website = contacts.find(contact => contact.type === "website");
       const address = item.full_address_name || item.address_name || "";
       return {
@@ -181,6 +182,7 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
         city: item._searchCity || city || address.split(",")[0] || "Казахстан",
         address,
         phone: phone?.value || phone?.text || "",
+        email: email?.value || email?.text || "",
         website: website?.url || website?.value || "",
         point: item.point || null,
         source: "2GIS"
