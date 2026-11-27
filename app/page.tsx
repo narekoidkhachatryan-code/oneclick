@@ -346,15 +346,10 @@ export default function Home() {
         <div className="navlabel navlabel-system">СИСТЕМА</div>
         <button className="nav" onClick={signOut}><LogOut size={18} /><span>Выйти</span></button>
         <div className="sidebar-bottom">
-          <button className="profile-button" onClick={() => setProfileOpen(old => !old)} aria-expanded={profileOpen} aria-label="Профиль">
+          <div className="sidebar-account">
             <span className="avatar">{(session.user.email || "U").slice(0, 1).toUpperCase()}</span>
             <span className="profile-label"><b>{session.user.email}</b><small>OneClick</small></span>
-            <MoreHorizontal size={18} />
-          </button>
-          {profileOpen && <div className="profile-menu">
-            <span className="profile-email">{session.user.email}</span>
-            <button onClick={signOut}><LogOut size={16} /> Выйти из аккаунта</button>
-          </div>}
+          </div>
         </div>
       </aside>
 
