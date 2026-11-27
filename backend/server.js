@@ -159,7 +159,19 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
       const found = result.payload.result?.items || [];
       total += result.payload.result?.total || found.length;
       for (const item of found) {
-        const key = item.id || targetCity + ":" + item.name + ":" + (item.address_name || "");
+        const normalize = value => String(value || "")
+          .toLocaleLowerCase("ru-KZ")
+          .replace(/ё/g, "е")
+          .replace(/[^\\p{L}\\p{N}]+/gu, " ")
+          .trim();
+        const nameKey = normalize(item.name);
+        const addressKey = normalize(item.full_address_name || item.address_name);
+        // 2GIS may return the same branch more than once with different item IDs.
+        // Match by normalized name + address; fall back to the stable 2GIS ID when
+        // the address is missing so we don't collapse unrelated businesses.
+        const key = nameKey && addressKey
+          ? nameKey + "|" + addressKey
+          : String(item.id || targetCity + ":" + nameKey);
         if (!uniqueItems.has(key)) uniqueItems.set(key, { ...item, _searchCity: result.city });
       }
     }
