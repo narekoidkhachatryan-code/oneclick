@@ -111,7 +111,8 @@ export default function Home() {
       });
       const payload = await response.json();
       if (!response.ok) {
-        setError(payload.error || "Не получилось выполнить поиск.");
+        const message = payload.error || "Не получилось выполнить поиск.";
+        setError(payload.code ? message + " (код " + payload.code + ")" : message);
         return;
       }
       const result = payload as SearchResponse;
