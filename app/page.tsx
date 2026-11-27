@@ -4,8 +4,8 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
 import {
   ArrowLeft, Bell, Building2, CheckCircle2, ChevronDown, Download, ExternalLink,
-  Globe, LayoutDashboard, LogOut, Mail, MapPin, MessageCircle, MoreHorizontal,
-  Navigation, Phone, Search, Star, Users, X
+  Globe, LayoutDashboard, LogOut, Mail, MapPin, MessageCircle, Navigation, Phone,
+  Search, Star, Users, X
 } from "lucide-react";
 
 type LeadStatus = "Новый" | "В работе" | "Связались" | "Отложен" | "Не подходит";
