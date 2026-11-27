@@ -26,12 +26,12 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
   if (!apiKey) return res.status(503).json({ error: "Поиск 2GIS пока не настроен" });
   const query = String(req.query.q || "").trim();
   const city = String(req.query.city || "").trim();
-  if (!query || !city) return res.status(400).json({ error: "Укажите поисковый запрос и город Казахстана" });
+  if (!query) return res.status(400).json({ error: "Укажите поисковый запрос" });
   const page = Math.max(Number(req.query.page) || 1, 1);
   const pageSize = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
   try {
     const url = new URL("https://catalog.api.2gis.com/3.0/items");
-    url.searchParams.set("q", query + " in " + city + ", Kazakhstan");
+    url.searchParams.set("q", city ? query + " in " + city + ", Kazakhstan" : query + " in Kazakhstan");
     url.searchParams.set("type", "branch");
     url.searchParams.set("page", String(page));
     url.searchParams.set("page_size", String(pageSize));
@@ -46,12 +46,13 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
       const contacts = (item.contact_groups || []).flatMap(group => group.contacts || []);
       const phone = contacts.find(contact => contact.type === "phone");
       const website = contacts.find(contact => contact.type === "website");
+      const address = item.full_address_name || item.address_name || "";
       return {
         id: item.id,
         name: item.name,
         category: (item.rubrics || []).map(rubric => rubric.name).filter(Boolean).join(", "),
-        city,
-        address: item.full_address_name || item.address_name || "",
+        city: city || address.split(",")[0] || "Казахстан",
+        address,
         phone: phone?.value || phone?.text || "",
         website: website?.url || website?.value || "",
         point: item.point || null,
