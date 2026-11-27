@@ -29,19 +29,56 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
   if (!query) return res.status(400).json({ error: "Укажите поисковый запрос" });
   const page = Math.max(Number(req.query.page) || 1, 1);
   const pageSize = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+  const fieldSets = [
+    "items.full_address_name,items.contact_groups,items.rubrics,items.point",
+    "items.full_address_name,items.rubrics,items.point",
+    null
+  ];
+  let response;
+  let payload;
+
   try {
-    const url = new URL("https://catalog.api.2gis.com/3.0/items");
-    url.searchParams.set("q", city ? query + " in " + city + ", Kazakhstan" : query + " in Kazakhstan");
-    url.searchParams.set("type", "branch");
-    url.searchParams.set("page", String(page));
-    url.searchParams.set("page_size", String(pageSize));
-    url.searchParams.set("fields", "items.full_address_name,items.contact_groups,items.rubrics,items.point");
-    url.searchParams.set("key", apiKey);
-    const response = await fetch(url);
-    const payload = await response.json();
-    if (!response.ok || payload?.meta?.code !== 200) {
-      return res.status(502).json({ error: "2GIS не выполнил поиск", code: payload?.meta?.code || response.status });
+    for (let attempt = 0; attempt < fieldSets.length; attempt += 1) {
+      const fields = fieldSets[attempt];
+      const url = new URL("https://catalog.api.2gis.com/3.0/items");
+      url.searchParams.set("q", city ? query + " in " + city + ", Kazakhstan" : query + " in Kazakhstan");
+      url.searchParams.set("type", "branch");
+      url.searchParams.set("page", String(page));
+      url.searchParams.set("page_size", String(pageSize));
+      if (fields) url.searchParams.set("fields", fields);
+      url.searchParams.set("key", apiKey);
+
+      try {
+        response = await fetch(url);
+        payload = await response.json();
+      } catch (error) {
+        console.error("2GIS request failed", {
+          attempt: attempt + 1,
+          errorType: error?.name || "Error"
+        });
+        return res.status(502).json({ error: "Не удалось связаться с 2GIS", code: "NETWORK_ERROR" });
+      }
+
+      if (response.ok && payload?.meta?.code === 200) break;
+
+      console.warn("2GIS search attempt failed", {
+        attempt: attempt + 1,
+        status: response.status,
+        code: payload?.meta?.code || response.status,
+        requestedContacts: Boolean(fields && fields.includes("items.contact_groups"))
+      });
     }
+
+    if (!response?.ok || payload?.meta?.code !== 200) {
+      const code = payload?.meta?.code || response?.status || "UNKNOWN";
+      console.error("2GIS search failed after fallback attempts", {
+        status: response?.status || null,
+        code,
+        attempts: fieldSets.length
+      });
+      return res.status(502).json({ error: "2GIS не выполнил поиск", code });
+    }
+
     const items = (payload.result?.items || []).map(item => {
       const contacts = (item.contact_groups || []).flatMap(group => group.contacts || []);
       const phone = contacts.find(contact => contact.type === "phone");
@@ -60,8 +97,9 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
       };
     });
     res.json({ items, total: payload.result?.total || 0, page, limit: pageSize });
-  } catch (_error) {
-    res.status(502).json({ error: "Не удалось связаться с 2GIS" });
+  } catch (error) {
+    console.error("2GIS search handler failed", { errorType: error?.name || "Error" });
+    res.status(502).json({ error: "Не удалось обработать ответ 2GIS", code: "HANDLER_ERROR" });
   }
 });
 app.get("/api/companies", requireUser, async (req, res) => {
