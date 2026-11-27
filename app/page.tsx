@@ -171,6 +171,26 @@ export default function Home() {
   const currentFavorite = current ? favorites.includes(current.id) : false;
   const safeWebsite = current ? websiteLink(current.website) : "";
 
+  function writeWorkspace(
+    nextResults: Lead[] = results,
+    nextSavedLeads: Lead[] = savedLeads,
+    nextFavorites: string[] = favorites,
+    nextSearchTotal: number = searchTotal
+  ) {
+    if (!userId) return false;
+    try {
+      localStorage.setItem("oneclick-workspace-" + userId, JSON.stringify({
+        results: nextResults,
+        savedLeads: nextSavedLeads,
+        favorites: nextFavorites,
+        searchTotal: nextSearchTotal
+      } satisfies StoredWorkspace));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function handleAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase || authBusy) return;
@@ -232,8 +252,10 @@ export default function Home() {
         ...item,
         status: savedMap.get(item.id)?.status || "Новый"
       } as Lead));
+      const nextTotal = result.total || found.length;
       setResults(found);
-      setSearchTotal(result.total || found.length);
+      setSearchTotal(nextTotal);
+      if (!writeWorkspace(found, savedLeads, favorites, nextTotal)) setNotice("Не удалось сохранить поиск в этом браузере.");
       setSelected(found[0]?.id || "");
       setView("results");
       setDetailOpen(false);
@@ -247,33 +269,34 @@ export default function Home() {
 
   function toggleSaved(lead: Lead) {
     const exists = savedLeads.some(item => item.id === lead.id);
-    if (exists) {
-      setSavedLeads(old => old.filter(item => item.id !== lead.id));
-      setFavorites(old => old.filter(id => id !== lead.id));
-      setNotice("Лид удалён из сохранённых.");
-    } else {
-      setSavedLeads(old => [...old, lead]);
-      setNotice("Лид сохранён на этом устройстве.");
-    }
+    const nextSaved = exists ? savedLeads.filter(item => item.id !== lead.id) : [...savedLeads, lead];
+    const nextFavorites = exists ? favorites.filter(id => id !== lead.id) : favorites;
+    setSavedLeads(nextSaved);
+    if (exists) setFavorites(nextFavorites);
+    const persisted = writeWorkspace(results, nextSaved, nextFavorites, searchTotal);
+    setNotice(!persisted ? "Не удалось сохранить изменения в этом браузере." : exists ? "Лид удалён из сохранённых." : "Лид сохранён на этом устройстве.");
   }
 
   function toggleFavorite(lead: Lead) {
     const isFavorite = favorites.includes(lead.id);
-    if (isFavorite) {
-      setFavorites(old => old.filter(id => id !== lead.id));
-      setNotice("Убрано из избранного.");
-    } else {
-      setFavorites(old => [...old, lead.id]);
-      setSavedLeads(old => old.some(item => item.id === lead.id) ? old : [...old, lead]);
-      setNotice("Добавлено в избранное.");
-    }
+    const nextFavorites = isFavorite ? favorites.filter(id => id !== lead.id) : [...favorites, lead.id];
+    const nextSaved = !isFavorite && !savedLeads.some(item => item.id === lead.id)
+      ? [...savedLeads, lead]
+      : savedLeads;
+    setFavorites(nextFavorites);
+    if (nextSaved !== savedLeads) setSavedLeads(nextSaved);
+    const persisted = writeWorkspace(results, nextSaved, nextFavorites, searchTotal);
+    setNotice(!persisted ? "Не удалось сохранить изменения в этом браузере." : isFavorite ? "Убрано из избранного." : "Добавлено в избранное.");
   }
 
   function changeStatus(value: LeadStatus) {
     if (!current) return;
-    setResults(old => old.map(item => item.id === current.id ? { ...item, status: value } : item));
-    setSavedLeads(old => old.map(item => item.id === current.id ? { ...item, status: value } : item));
-    setNotice("Статус обновлён.");
+    const nextResults = results.map(item => item.id === current.id ? { ...item, status: value } : item);
+    const nextSaved = savedLeads.map(item => item.id === current.id ? { ...item, status: value } : item);
+    setResults(nextResults);
+    setSavedLeads(nextSaved);
+    const persisted = writeWorkspace(nextResults, nextSaved, favorites, searchTotal);
+    setNotice(persisted ? "Статус обновлён." : "Не удалось сохранить статус в этом браузере.");
   }
 
   function exportCsv() {
