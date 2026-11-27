@@ -67,7 +67,6 @@ export default function Home() {
   const [authReady, setAuthReady] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [authMessage, setAuthMessage] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -177,14 +176,8 @@ export default function Home() {
     setAuthMessage("");
     setAuthBusy(true);
     try {
-      const result = authMode === "login"
-        ? await supabase.auth.signInWithPassword({ email, password })
-        : await supabase.auth.signUp({ email, password });
-      if (result.error) {
-        setAuthMessage(result.error.message);
-      } else if (authMode === "signup" && !result.data.session) {
-        setAuthMessage("Аккаунт создан. Проверь почту и подтверди регистрацию.");
-      }
+      const result = await supabase.auth.signInWithPassword({ email, password });
+      if (result.error) setAuthMessage("Не получилось войти. Проверь почту и пароль.");
     } catch {
       setAuthMessage("Не получилось связаться с Supabase. Попробуй ещё раз.");
     } finally {
@@ -308,19 +301,16 @@ export default function Home() {
     <main className="auth-screen">
       <form className="auth-card" onSubmit={handleAuth}>
         <Brand />
-        <h1>{authMode === "login" ? "Вход в OneClick" : "Создать аккаунт"}</h1>
-        <p>Войди, чтобы искать компании через 2GIS.</p>
+        <h1>Вход в OneClick</h1>
+        <p>Доступ только для менеджеров. Чтобы получить аккаунт, попроси администратора прислать приглашение.</p>
         <label className="auth-label">Электронная почта
           <input className="auth-input" type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required />
         </label>
         <label className="auth-label">Пароль
-          <input className="auth-input" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength={6} required />
+          <input className="auth-input" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" minLength={6} required />
         </label>
         {authMessage && <p className="notice" role="status">{authMessage}</p>}
-        <button className="primary auth-submit" type="submit" disabled={authBusy}>{authBusy ? "Подожди…" : authMode === "login" ? "Войти" : "Зарегистрироваться"}</button>
-        <button className="auth-switch" type="button" onClick={() => { setAuthMode(authMode === "login" ? "signup" : "login"); setAuthMessage(""); }}>
-          {authMode === "login" ? "Первый раз? Создать аккаунт" : "Уже есть аккаунт? Войти"}
-        </button>
+        <button className="primary auth-submit" type="submit" disabled={authBusy}>{authBusy ? "Входим…" : "Войти"}</button>
       </form>
     </main>
   );
