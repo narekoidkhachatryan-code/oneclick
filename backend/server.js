@@ -21,6 +21,48 @@ app.get("/health", async (_req, res) => {
   if (error) return res.status(503).json({ status: "error", database: error.message });
   res.json({ status: "ok", database: "connected" });
 });
+app.get("/api/search/2gis", requireUser, async (req, res) => {
+  const apiKey = process.env.TWOGIS_API_KEY;
+  if (!apiKey) return res.status(503).json({ error: "Поиск 2GIS пока не настроен" });
+  const query = String(req.query.q || "").trim();
+  const city = String(req.query.city || "").trim();
+  if (!query || !city) return res.status(400).json({ error: "Укажите поисковый запрос и город Казахстана" });
+  const page = Math.max(Number(req.query.page) || 1, 1);
+  const pageSize = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+  try {
+    const url = new URL("https://catalog.api.2gis.com/3.0/items");
+    url.searchParams.set("q", query + " in " + city + ", Kazakhstan");
+    url.searchParams.set("type", "branch");
+    url.searchParams.set("page", String(page));
+    url.searchParams.set("page_size", String(pageSize));
+    url.searchParams.set("fields", "items.full_address_name,items.contact_groups,items.rubrics,items.point");
+    url.searchParams.set("key", apiKey);
+    const response = await fetch(url);
+    const payload = await response.json();
+    if (!response.ok || payload?.meta?.code !== 200) {
+      return res.status(502).json({ error: "2GIS не выполнил поиск", code: payload?.meta?.code || response.status });
+    }
+    const items = (payload.result?.items || []).map(item => {
+      const contacts = (item.contact_groups || []).flatMap(group => group.contacts || []);
+      const phone = contacts.find(contact => contact.type === "phone");
+      const website = contacts.find(contact => contact.type === "website");
+      return {
+        id: item.id,
+        name: item.name,
+        category: (item.rubrics || []).map(rubric => rubric.name).filter(Boolean).join(", "),
+        city,
+        address: item.full_address_name || item.address_name || "",
+        phone: phone?.value || phone?.text || "",
+        website: website?.url || website?.value || "",
+        point: item.point || null,
+        source: "2GIS"
+      };
+    });
+    res.json({ items, total: payload.result?.total || 0, page, limit: pageSize });
+  } catch (_error) {
+    res.status(502).json({ error: "Не удалось связаться с 2GIS" });
+  }
+});
 app.get("/api/companies", requireUser, async (req, res) => {
   const search = String(req.query.search || "").replace(/[,%()]/g, " ").trim();
   const city = String(req.query.city || ""); const status = String(req.query.status || "");
