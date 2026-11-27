@@ -36,6 +36,13 @@ app.get("/health", async (_req, res) => {
 });
 const regionCache = new Map();
 
+function safe2gisErrorMessage(payload, apiKey) {
+  const value = payload?.meta?.error?.message || payload?.meta?.message || payload?.error?.message || payload?.error;
+  if (!value) return null;
+  const message = typeof value === "string" ? value : JSON.stringify(value);
+  return message.replaceAll(apiKey, "[redacted]").slice(0, 300);
+}
+
 async function resolve2gisRegion(city, apiKey) {
   const cacheKey = city.toLocaleLowerCase("ru-KZ");
   if (regionCache.has(cacheKey)) return regionCache.get(cacheKey);
@@ -48,7 +55,10 @@ async function resolve2gisRegion(city, apiKey) {
   const response = await fetch(url);
   const payload = await response.json();
   if (!response.ok || payload?.meta?.code !== 200) {
-    return { error: payload?.meta?.code || response.status };
+    const code = payload?.meta?.code || response.status;
+    const detail = safe2gisErrorMessage(payload, apiKey);
+    console.warn("2GIS region lookup failed", { city, status: response.status, code, detail });
+    return { error: code, detail };
   }
 
   const normalize = value => String(value || "").toLocaleLowerCase("ru-KZ").replace(/ё/g, "е").trim();
@@ -63,8 +73,9 @@ async function resolve2gisRegion(city, apiKey) {
 
 async function search2gisRegion(query, city, apiKey, page, pageSize) {
   let lastCode = "UNKNOWN";
+  let lastDetail = null;
   const region = await resolve2gisRegion(city, apiKey);
-  if (region.error) return { error: region.error };
+  if (region.error) return { error: region.error, detail: region.detail || null };
 
   const fieldSets = [
     "items.full_address_name,items.contact_groups,items.rubrics,items.point",
@@ -102,16 +113,18 @@ async function search2gisRegion(query, city, apiKey, page, pageSize) {
     }
 
     lastCode = payload?.meta?.code || response.status;
+    lastDetail = safe2gisErrorMessage(payload, apiKey);
     console.warn("2GIS search attempt failed", {
       city,
       attempt: attempt + 1,
       status: response.status,
       code: lastCode,
+      detail: lastDetail,
       requestedContacts: Boolean(fields && fields.includes("items.contact_groups"))
     });
   }
 
-  return { error: lastCode };
+  return { error: lastCode, detail: lastDetail };
 }
 
 app.get("/api/search/2gis", requireUser, async (req, res) => {
@@ -128,12 +141,18 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
     const uniqueItems = new Map();
     let total = 0;
     let lastError = null;
+    let lastDetail = null;
 
     for (const targetCity of targetCities) {
       const result = await search2gisRegion(query, targetCity, apiKey, page, pageSize);
       if (result.error) {
         lastError = result.error;
-        console.warn("2GIS regional search skipped", { city: targetCity, code: result.error });
+        lastDetail = result.detail || lastDetail;
+        console.warn("2GIS regional search skipped", {
+          city: targetCity,
+          code: result.error,
+          detail: result.detail || null
+        });
         continue;
       }
 
@@ -146,7 +165,7 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
     }
 
     if (!uniqueItems.size && lastError) {
-      console.error("2GIS search failed in all requested regions", { code: lastError });
+      console.error("2GIS search failed in all requested regions", { code: lastError, detail: lastDetail });
       return res.status(502).json({ error: "2GIS не выполнил поиск", code: lastError });
     }
 
