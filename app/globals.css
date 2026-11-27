@@ -39,6 +39,7 @@ a { color: inherit; }
 .nav:hover { background: #171b29; color: #eceafa; }
 .nav.active { background: #211c3b; color: #c4b6ff; }
 .navcount { margin-left: auto; background: #2b254a; padding: 3px 8px; border-radius: 20px; font-size: 11px; }
+.sidebar-account { display: flex; align-items: center; gap: 10px; }
 .sidebar-bottom { position: relative; margin-top: auto; border-top: 1px solid var(--line); padding: 16px 4px 0; }
 .profile-button { width: 100%; border: 0; background: none; display: flex; align-items: center; gap: 10px; padding: 2px; text-align: left; cursor: pointer; }
 .profile-button:hover .profile-label b { color: #c9bdff; }
