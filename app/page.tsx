@@ -2,8 +2,13 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { createClient, Session, SupabaseClient } from "@supabase/supabase-js";
-import { Search, LayoutDashboard, Users, Star, Bell, ChevronDown, MapPin, Phone, Globe, Download, Building2, Plus, MoreHorizontal, ExternalLink, CheckCircle2, LogOut } from "lucide-react";
+import {
+  ArrowLeft, Bell, Building2, CheckCircle2, ChevronDown, Download, ExternalLink,
+  Globe, LayoutDashboard, LogOut, Mail, MapPin, MessageCircle, MoreHorizontal,
+  Navigation, Phone, Search, Star, Users, X
+} from "lucide-react";
 
+type LeadStatus = "Новый" | "В работе" | "Связались" | "Отложен" | "Не подходит";
 type Lead = {
   id: string;
   name: string;
@@ -11,15 +16,50 @@ type Lead = {
   city: string;
   address: string;
   phone: string;
+  email?: string;
   website: string;
-  status: string;
+  status: LeadStatus;
   source: string;
+  point?: { lon?: number; lat?: number } | null;
 };
 type SearchResult = Omit<Lead, "status">;
 type SearchResponse = { items: SearchResult[]; total: number };
+type View = "search" | "results" | "favorites";
+type StoredWorkspace = {
+  results: Lead[];
+  savedLeads: Lead[];
+  favorites: string[];
+  searchTotal: number;
+};
 
-const statuses = ["Новый", "В работе", "Связались", "Отложен", "Не подходит"];
+const statuses: LeadStatus[] = ["Новый", "В работе", "Связались", "Отложен", "Не подходит"];
 const cities = ["Алматы", "Астана", "Шымкент", "Караганда", "Актобе"];
+
+function uniqueLeads(leads: Lead[]) {
+  const map = new Map<string, Lead>();
+  leads.forEach(lead => { if (!map.has(lead.id)) map.set(lead.id, lead); });
+  return Array.from(map.values());
+}
+
+function phoneLink(phone: string) {
+  return "tel:" + phone.replace(/[^\d+]/g, "");
+}
+
+function whatsappLink(lead: Lead) {
+  const digits = lead.phone.replace(/\D/g, "");
+  const message = "Здравствуйте! Пишу по поводу вашей компании " + lead.name + ".";
+  return "https://wa.me/" + digits + "?text=" + encodeURIComponent(message);
+}
+
+function mapLink(lead: Lead) {
+  const q = [lead.name, lead.address, lead.city].filter(Boolean).join(" ");
+  return "https://2gis.kz/search/" + encodeURIComponent(q);
+}
+
+function websiteLink(website: string) {
+  if (!website) return "";
+  return /^https?:\/\//i.test(website) ? website : "https://" + website;
+}
 
 export default function Home() {
   const [supabase, setSupabase] = useState<SupabaseClient | null>(null);
@@ -29,21 +69,30 @@ export default function Home() {
   const [password, setPassword] = useState("");
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [authMessage, setAuthMessage] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
 
-  const [leads, setLeads] = useState<Lead[]>([]);
+  const [results, setResults] = useState<Lead[]>([]);
+  const [savedLeads, setSavedLeads] = useState<Lead[]>([]);
   const [selected, setSelected] = useState("");
   const [query, setQuery] = useState("");
   const [city, setCity] = useState("Все города");
-  const [status, setStatus] = useState("Все статусы");
-  const [tab, setTab] = useState("Все лиды");
+  const [statusFilter, setStatusFilter] = useState("Все статусы");
+  const [listFilter, setListFilter] = useState("");
+  const [view, setView] = useState<View>("search");
   const [favorites, setFavorites] = useState<string[]>([]);
   const [searchTotal, setSearchTotal] = useState(0);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [workspaceLoadedFor, setWorkspaceLoadedFor] = useState("");
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
   const apiBase = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+  const userId = session?.user.id || "";
 
   useEffect(() => {
     if (!supabaseUrl || !supabaseAnonKey) {
@@ -55,36 +104,98 @@ export default function Home() {
     client.auth.getSession().then(({ data }) => {
       setSession(data.session);
       setAuthReady(true);
-    });
+    }).catch(() => setAuthReady(true));
     const { data } = client.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
     });
     return () => data.subscription.unsubscribe();
   }, [supabaseUrl, supabaseAnonKey]);
 
-  const current = leads.find(item => item.id === selected) || leads[0];
-  const filtered = useMemo(
-    () => leads.filter(item =>
-      (tab !== "Избранное" || favorites.includes(item.id)) &&
-      (status === "Все статусы" || item.status === status)
-    ),
-    [leads, tab, favorites, status]
-  );
+  useEffect(() => {
+    if (!userId) return;
+    setWorkspaceLoadedFor("");
+    try {
+      const raw = localStorage.getItem("oneclick-workspace-" + userId);
+      if (raw) {
+        const data = JSON.parse(raw) as StoredWorkspace;
+        setResults(Array.isArray(data.results) ? data.results : []);
+        setSavedLeads(Array.isArray(data.savedLeads) ? data.savedLeads : []);
+        setFavorites(Array.isArray(data.favorites) ? data.favorites : []);
+        setSearchTotal(Number(data.searchTotal) || 0);
+      } else {
+        setResults([]);
+        setSavedLeads([]);
+        setFavorites([]);
+        setSearchTotal(0);
+      }
+    } catch {
+      setResults([]);
+      setSavedLeads([]);
+      setFavorites([]);
+      setSearchTotal(0);
+    }
+    setWorkspaceLoadedFor(userId);
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId || workspaceLoadedFor !== userId) return;
+    const data: StoredWorkspace = { results, savedLeads, favorites, searchTotal };
+    try {
+      localStorage.setItem("oneclick-workspace-" + userId, JSON.stringify(data));
+    } catch {
+      setNotice("Не удалось сохранить данные на этом устройстве.");
+    }
+  }, [userId, workspaceLoadedFor, results, savedLeads, favorites, searchTotal]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 2800);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const allLeads = useMemo(() => uniqueLeads([...savedLeads, ...results]), [savedLeads, results]);
+  const sourceList = useMemo(() => {
+    if (view === "favorites") return allLeads.filter(item => favorites.includes(item.id));
+    return results;
+  }, [view, allLeads, favorites, results]);
+  const visibleLeads = useMemo(() => sourceList.filter(item => {
+    const matchesStatus = statusFilter === "Все статусы" || item.status === statusFilter;
+    const needle = listFilter.trim().toLocaleLowerCase("ru");
+    const matchesText = !needle || [item.name, item.category, item.city, item.address].join(" ").toLocaleLowerCase("ru").includes(needle);
+    return matchesStatus && matchesText;
+  }), [sourceList, statusFilter, listFilter]);
+  const current = visibleLeads.find(item => item.id === selected) || visibleLeads[0] || null;
+  const inWorkCount = allLeads.filter(item => item.status === "В работе" || item.status === "Связались").length;
+  const noWebsiteCount = results.filter(item => !item.website).length;
+  const currentSaved = current ? savedLeads.some(item => item.id === current.id) : false;
+  const currentFavorite = current ? favorites.includes(current.id) : false;
+  const safeWebsite = current ? websiteLink(current.website) : "";
 
   async function handleAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase) return;
+    if (!supabase || authBusy) return;
     setAuthMessage("");
-    const result = authMode === "login"
-      ? await supabase.auth.signInWithPassword({ email, password })
-      : await supabase.auth.signUp({ email, password });
-    if (result.error) {
-      setAuthMessage(result.error.message);
-      return;
+    setAuthBusy(true);
+    try {
+      const result = authMode === "login"
+        ? await supabase.auth.signInWithPassword({ email, password })
+        : await supabase.auth.signUp({ email, password });
+      if (result.error) {
+        setAuthMessage(result.error.message);
+      } else if (authMode === "signup" && !result.data.session) {
+        setAuthMessage("Аккаунт создан. Проверь почту и подтверди регистрацию.");
+      }
+    } catch {
+      setAuthMessage("Не получилось связаться с Supabase. Попробуй ещё раз.");
+    } finally {
+      setAuthBusy(false);
     }
-    if (authMode === "signup" && !result.data.session) {
-      setAuthMessage("Аккаунт создан. Проверь почту и подтверди регистрацию.");
-    }
+  }
+
+  async function signOut() {
+    await supabase?.auth.signOut();
+    setProfileOpen(false);
+    setDetailOpen(false);
   }
 
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
@@ -95,7 +206,7 @@ export default function Home() {
       return;
     }
     if (!apiBase) {
-      setError("Нужно добавить адрес Render в настройки сайта.");
+      setError("Не задан адрес Render в настройках сайта.");
       return;
     }
     if (!query.trim()) {
@@ -112,45 +223,83 @@ export default function Home() {
       const payload = await response.json();
       if (!response.ok) {
         const message = payload.error || "Не получилось выполнить поиск.";
-        setError(payload.code ? message + " (код " + payload.code + ")" : message);
+        setError(payload.detail ? message + ": " + payload.detail : payload.code ? message + " (код " + payload.code + ")" : message);
         return;
       }
       const result = payload as SearchResponse;
-      const found = (result.items || []).map(item => ({ ...item, status: "Новый" }));
-      setLeads(found);
+      const savedMap = new Map(savedLeads.map(item => [item.id, item]));
+      const found = (result.items || []).map(item => ({
+        ...item,
+        status: savedMap.get(item.id)?.status || "Новый"
+      } as Lead));
+      setResults(found);
       setSearchTotal(result.total || found.length);
       setSelected(found[0]?.id || "");
+      setView("results");
+      setDetailOpen(false);
       if (!found.length) setError("По этому запросу компании не нашлись. Попробуй другой запрос или город.");
     } catch {
-      setError("Не получилось связаться с сервером. Проверь, что Render работает.");
+      setError("Не получилось связаться с Render. Проверь интернет и попробуй ещё раз.");
     } finally {
       setSearching(false);
     }
   }
 
-  function changeStatus(value: string) {
-    setLeads(old => old.map(item => item.id === selected ? { ...item, status: value } : item));
+  function toggleSaved(lead: Lead) {
+    const exists = savedLeads.some(item => item.id === lead.id);
+    if (exists) {
+      setSavedLeads(old => old.filter(item => item.id !== lead.id));
+      setFavorites(old => old.filter(id => id !== lead.id));
+      setNotice("Лид удалён из сохранённых.");
+    } else {
+      setSavedLeads(old => [...old, lead]);
+      setNotice("Лид сохранён на этом устройстве.");
+    }
+  }
+
+  function toggleFavorite(lead: Lead) {
+    const isFavorite = favorites.includes(lead.id);
+    if (isFavorite) {
+      setFavorites(old => old.filter(id => id !== lead.id));
+      setNotice("Убрано из избранного.");
+    } else {
+      setFavorites(old => [...old, lead.id]);
+      setSavedLeads(old => old.some(item => item.id === lead.id) ? old : [...old, lead]);
+      setNotice("Добавлено в избранное.");
+    }
+  }
+
+  function changeStatus(value: LeadStatus) {
+    if (!current) return;
+    setResults(old => old.map(item => item.id === current.id ? { ...item, status: value } : item));
+    setSavedLeads(old => old.map(item => item.id === current.id ? { ...item, status: value } : item));
+    setNotice("Статус обновлён.");
   }
 
   function exportCsv() {
-    const csv = ["Название;Категория;Город;Телефон;Сайт;Статус", ...filtered.map(item =>
-      [item.name, item.category, item.city, item.phone, item.website, item.status].join(";")
-    )].join("\n");
+    if (!visibleLeads.length) return;
+    const cell = (value: string) => '"' + String(value || "").replace(/"/g, '""') + '"';
+    const rows = [
+      ["Название", "Категория", "Город", "Адрес", "Телефон", "Email", "Сайт", "Статус"],
+      ...visibleLeads.map(item => [item.name, item.category, item.city, item.address, item.phone, item.email || "", item.website, item.status])
+    ];
+    const csv = rows.map(row => row.map(cell).join(";")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" }));
     link.download = "oneclick-leads.csv";
     link.click();
     URL.revokeObjectURL(link.href);
+    setNotice("Файл CSV скачан.");
   }
 
-  if (!authReady) return <main className="auth-screen"><div className="auth-card">Загружаю OneClick…</div></main>;
+  if (!authReady) return <main className="auth-screen"><div className="auth-card loading-card">Загружаю OneClick…</div></main>;
 
   if (!supabase) return (
     <main className="auth-screen">
       <div className="auth-card">
-        <div className="brand"><div className="brandmark">1</div><div><b>oneclick</b><small>LEAD PLATFORM</small></div></div>
+        <Brand />
         <h1>Нужно подключить Supabase</h1>
-        <p>Добавь в настройках сайта адрес Supabase и публичный ключ. После этого появится вход в OneClick.</p>
+        <p>Добавь в Vercel адрес Supabase и публичный ключ, чтобы включить вход в OneClick.</p>
       </div>
     </main>
   );
@@ -158,17 +307,17 @@ export default function Home() {
   if (!session) return (
     <main className="auth-screen">
       <form className="auth-card" onSubmit={handleAuth}>
-        <div className="brand"><div className="brandmark">1</div><div><b>oneclick</b><small>LEAD PLATFORM</small></div></div>
+        <Brand />
         <h1>{authMode === "login" ? "Вход в OneClick" : "Создать аккаунт"}</h1>
         <p>Войди, чтобы искать компании через 2GIS.</p>
         <label className="auth-label">Электронная почта
-          <input className="auth-input" type="email" value={email} onChange={event => setEmail(event.target.value)} required />
+          <input className="auth-input" type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required />
         </label>
         <label className="auth-label">Пароль
-          <input className="auth-input" type="password" value={password} onChange={event => setPassword(event.target.value)} required minLength={6} />
+          <input className="auth-input" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength={6} required />
         </label>
-        {authMessage && <p className="notice">{authMessage}</p>}
-        <button className="primary" type="submit">{authMode === "login" ? "Войти" : "Зарегистрироваться"}</button>
+        {authMessage && <p className="notice" role="status">{authMessage}</p>}
+        <button className="primary auth-submit" type="submit" disabled={authBusy}>{authBusy ? "Подожди…" : authMode === "login" ? "Войти" : "Зарегистрироваться"}</button>
         <button className="auth-switch" type="button" onClick={() => { setAuthMode(authMode === "login" ? "signup" : "login"); setAuthMessage(""); }}>
           {authMode === "login" ? "Первый раз? Создать аккаунт" : "Уже есть аккаунт? Войти"}
         </button>
@@ -176,64 +325,195 @@ export default function Home() {
     </main>
   );
 
-  const safeWebsite = current?.website && /^https?:\/\//i.test(current.website) ? current.website : "";
+  const heading = view === "favorites" ? "Избранное" : view === "results" ? "Результаты поиска" : "Лиды";
+  const subtitle = view === "favorites" ? "Компании, которые ты отметил звездой." : view === "results" ? "Найдено через 2GIS." : "Ищи компании по Казахстану через 2GIS.";
 
-  return <main className="shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brandmark">1</div><div><b>oneclick</b><small>LEAD PLATFORM</small></div></div>
-      <div className="workspace"><span className="workspace-dot"/> Казахстан <ChevronDown size={14}/></div>
-      <div className="navlabel">РАБОЧЕЕ ПРОСТРАНСТВО</div>
-      <button className="nav active"><LayoutDashboard size={18}/> Обзор</button>
-      <button className="nav"><Users size={18}/> Найдено <span className="navcount">{searchTotal}</span></button>
-      <button className="nav" onClick={() => setTab(tab === "Избранное" ? "Все лиды" : "Избранное")}><Star size={18}/> Избранное</button>
-      <div className="navlabel">СИСТЕМА</div>
-      <button className="nav" onClick={() => supabase.auth.signOut()}><LogOut size={18}/> Выйти</button>
-      <div className="sidebar-bottom"><div className="avatar">{(session.user.email || "U").slice(0, 1).toUpperCase()}</div><div><b>{session.user.email}</b><small>OneClick</small></div><MoreHorizontal size={18}/></div>
-    </aside>
-    <section className="main">
-      <header>
-        <div><div className="eyebrow">ПОИСК ЛИДОВ / КАЗАХСТАН</div><h1>Лиды</h1><p>Ищи компании по Казахстану через 2GIS.</p></div>
-        <div className="header-actions"><button className="iconbtn" title="Уведомления"><Bell size={18}/></button><div className="avatar">{(session.user.email || "U").slice(0, 1).toUpperCase()}</div></div>
-      </header>
-      <div className="stats">
-        <div className="stat"><span>Найдено компаний</span><strong>{searchTotal}</strong><small>В последнем поиске</small><div className="staticon"><Users/></div></div>
-        <div className="stat"><span>Новые</span><strong>{leads.filter(item => item.status === "Новый").length}</strong><small>В этом списке</small><div className="staticon purple"><Plus/></div></div>
-        <div className="stat"><span>В работе</span><strong>{leads.filter(item => item.status === "В работе" || item.status === "Связались").length}</strong><small>В этом списке</small><div className="staticon green"><CheckCircle2/></div></div>
-        <div className="stat"><span>Без сайта</span><strong>{leads.filter(item => !item.website).length}</strong><small>По данным 2GIS</small><div className="staticon orange"><Globe/></div></div>
-      </div>
-      <div className="content">
-        <div className="listpanel">
-          <div className="listhead"><div><h2>Поиск компаний</h2><p>Результаты из 2GIS</p></div><button className="export" onClick={exportCsv} disabled={!filtered.length}><Download size={15}/> Экспорт</button></div>
-          <form className="filters" onSubmit={handleSearch}>
-            <div className="search"><Search size={17}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Например: стоматология, кафе…" /></div>
-            <select value={city} onChange={event => setCity(event.target.value)} aria-label="Город">
-              <option>Все города</option>{cities.map(item => <option key={item}>{item}</option>)}
-            </select>
-            <button className="searchbtn" type="submit" disabled={searching}>{searching ? "Ищу…" : "Найти"}</button>
-          </form>
-          {error && <div className="search-message">{error}</div>}
-          <div className="tablehead"><span>КОМПАНИЯ</span><span>ГОРОД</span><span>СТАТУС</span><span>САЙТ</span></div>
-          <div className="leadlist">
-            {filtered.map(item => <button key={item.id} className={"leadrow " + (selected === item.id ? "chosen" : "")} onClick={() => setSelected(item.id)}>
-              <div className="company"><div className="companyicon"><Building2 size={18}/></div><div><b>{item.name}</b><small>{item.category || "Компания"}</small></div></div>
-              <span className="city">{item.city}</span>
-              <span className={"status s" + item.status.replaceAll(" ", "")}>{item.status}</span>
-              <span className="score">{item.website ? "Есть" : "Нет"}</span>
-            </button>)}
-            {!filtered.length && <div className="empty">Введи вид компании и нажми «Найти».</div>}
-          </div>
-          <div className="listfoot">Показано {filtered.length} из {searchTotal} компаний</div>
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <Brand />
+        <div className="workspace"><span className="workspace-dot" /> Казахстан <ChevronDown size={14} /></div>
+        <div className="navlabel">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+        <button className={"nav " + (view === "search" ? "active" : "")} onClick={() => { setView("search"); setDetailOpen(false); }}>
+          <LayoutDashboard size={18} /><span>Обзор</span>
+        </button>
+        <button className={"nav " + (view === "results" ? "active" : "")} onClick={() => { setView("results"); setDetailOpen(false); }}>
+          <Users size={18} /><span>Найдено</span><span className="navcount">{results.length}</span>
+        </button>
+        <button className={"nav " + (view === "favorites" ? "active" : "")} onClick={() => { setView("favorites"); setDetailOpen(false); }}>
+          <Star size={18} /><span>Избранное</span><span className="navcount">{favorites.length}</span>
+        </button>
+        <div className="navlabel navlabel-system">СИСТЕМА</div>
+        <button className="nav" onClick={signOut}><LogOut size={18} /><span>Выйти</span></button>
+        <div className="sidebar-bottom">
+          <button className="profile-button" onClick={() => setProfileOpen(old => !old)} aria-expanded={profileOpen} aria-label="Профиль">
+            <span className="avatar">{(session.user.email || "U").slice(0, 1).toUpperCase()}</span>
+            <span className="profile-label"><b>{session.user.email}</b><small>OneClick</small></span>
+            <MoreHorizontal size={18} />
+          </button>
+          {profileOpen && <div className="profile-menu">
+            <span className="profile-email">{session.user.email}</span>
+            <button onClick={signOut}><LogOut size={16} /> Выйти из аккаунта</button>
+          </div>}
         </div>
-        {current && <aside className="detail">
-          <div className="detailtop"><span>КАРТОЧКА КОМПАНИИ</span><button onClick={() => setFavorites(list => list.includes(current.id) ? list.filter(id => id !== current.id) : [...list, current.id])} className="starbtn"><Star size={18} fill={favorites.includes(current.id) ? "currentColor" : "none"}/></button></div>
-          <div className="detailhero"><div className="heroicon"><Building2 size={25}/></div><h2>{current.name}</h2><p>{current.category || "Компания"}</p><div className="scorepill">Источник: {current.source}</div></div>
-          <div className="detailsection"><h3>Контактная информация</h3><div className="info"><MapPin/><span>{current.address || current.city}, Казахстан</span></div><div className="info"><Phone/><span>{current.phone || "Телефон не указан в 2GIS"}</span></div><div className="info"><Globe/><span>{safeWebsite ? <a href={safeWebsite} target="_blank" rel="noreferrer">{current.website}</a> : "Сайт не указан в 2GIS"}</span></div></div>
-          <div className="detailsection"><h3>Данные компании</h3><div className="data"><span>БИН</span><b>Пока не получен</b></div><div className="data"><span>Город</span><b>{current.city}</b></div></div>
-          <div className="detailsection"><h3>Статус лида</h3><select className="statusselect" value={current.status} onChange={event => changeStatus(event.target.value)}>{statuses.map(item => <option key={item}>{item}</option>)}</select></div>
-          {safeWebsite && <a className="primary" href={safeWebsite} target="_blank" rel="noreferrer">Открыть сайт <ExternalLink size={16}/></a>}
-        </aside>}
-      </div>
-      <footer>ONECLICK <span>•</span> ПОИСК / 2GIS <span>•</span> ПОИСК В КАЗАХСТАНЕ</footer>
-    </section>
-  </main>;
+      </aside>
+
+      <section className="main">
+        <header className="topbar">
+          <div className="heading-block">
+            <div className="eyebrow">ПОИСК ЛИДОВ / КАЗАХСТАН</div>
+            <h1>{heading}</h1>
+            <p>{subtitle}</p>
+          </div>
+          <div className="header-actions">
+            <button className="icon-button" title="Уведомления" aria-label="Уведомления" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen(old => !old)}>
+              <Bell size={19} />
+            </button>
+            <button className="avatar avatar-button" onClick={() => setProfileOpen(old => !old)} aria-label="Открыть профиль">
+              {(session.user.email || "U").slice(0, 1).toUpperCase()}
+            </button>
+            {notificationsOpen && <div className="notification-popover">
+              <div className="popover-head"><b>Уведомления</b><button onClick={() => setNotificationsOpen(false)} aria-label="Закрыть"><X size={16} /></button></div>
+              <p>Пока новых уведомлений нет.</p>
+            </div>}
+            {profileOpen && <div className="profile-popover">
+              <b>{session.user.email}</b>
+              <button onClick={signOut}><LogOut size={16} /> Выйти</button>
+            </div>}
+          </div>
+        </header>
+
+        <div className="stats">
+          <div className="stat"><span>Найдено компаний</span><strong>{searchTotal}</strong><small>В последнем поиске</small><Users className="staticon" /></div>
+          <div className="stat"><span>Сохранено</span><strong>{savedLeads.length}</strong><small>На этом устройстве</small><Building2 className="staticon purple" /></div>
+          <div className="stat"><span>В работе</span><strong>{inWorkCount}</strong><small>Из сохранённых и найденных</small><CheckCircle2 className="staticon green" /></div>
+          <div className="stat"><span>Без сайта</span><strong>{noWebsiteCount}</strong><small>В последнем поиске</small><Globe className="staticon orange" /></div>
+        </div>
+
+        <div className="content">
+          <section className="listpanel">
+            <div className="listhead">
+              <div><h2>{view === "favorites" ? "Избранные компании" : "Поиск компаний"}</h2><p>{view === "favorites" ? "Быстрый доступ к отмеченным лидам." : "Результаты из 2GIS"}</p></div>
+              <button className="export-button" onClick={exportCsv} disabled={!visibleLeads.length}><Download size={16} /><span>Экспорт</span></button>
+            </div>
+
+            {view !== "favorites" && <form className="filters" onSubmit={handleSearch}>
+              <label className="searchbox">
+                <Search size={18} />
+                <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Например: кафе, стоматология…" aria-label="Что ищем" />
+              </label>
+              <label className="city-select-wrap">
+                <MapPin size={16} />
+                <select value={city} onChange={event => setCity(event.target.value)} aria-label="Город">
+                  <option>Все города</option>{cities.map(item => <option key={item}>{item}</option>)}
+                </select>
+                <ChevronDown size={14} />
+              </label>
+              <button className="search-button" type="submit" disabled={searching}>
+                <Search size={17} /><span>{searching ? "Ищу…" : "Найти"}</span>
+              </button>
+            </form>}
+
+            {view === "favorites" && <div className="list-tools">
+              <label className="searchbox compact-search"><Search size={17} /><input value={listFilter} onChange={event => setListFilter(event.target.value)} placeholder="Найти в избранном" aria-label="Фильтр избранного" /></label>
+              <select className="status-filter" value={statusFilter} onChange={event => setStatusFilter(event.target.value)} aria-label="Фильтр по статусу">
+                <option>Все статусы</option>{statuses.map(item => <option key={item}>{item}</option>)}
+              </select>
+            </div>}
+            {view !== "favorites" && <div className="list-tools">
+              <label className="searchbox compact-search"><Search size={17} /><input value={listFilter} onChange={event => setListFilter(event.target.value)} placeholder="Фильтр по названию или адресу" aria-label="Фильтр результатов" /></label>
+              <select className="status-filter" value={statusFilter} onChange={event => setStatusFilter(event.target.value)} aria-label="Фильтр по статусу">
+                <option>Все статусы</option>{statuses.map(item => <option key={item}>{item}</option>)}
+              </select>
+            </div>}
+
+            {error && <div className="search-message" role="status">{error}</div>}
+            <div className="lead-list">
+              {visibleLeads.map(item => (
+                <article className={"lead-card " + (selected === item.id ? "selected" : "")} key={item.id}>
+                  <button className="lead-main" onClick={() => { setSelected(item.id); setDetailOpen(true); }}>
+                    <span className="company-icon"><Building2 size={19} /></span>
+                    <span className="company-copy"><b>{item.name}</b><small>{item.category || "Компания"} · {item.city}</small></span>
+                    <span className={"status-pill status-" + item.status.replaceAll(" ", "-")}>{item.status}</span>
+                  </button>
+                  <div className="lead-card-actions">
+                    {item.phone && <a className="quick-action" href={phoneLink(item.phone)} aria-label={"Позвонить: " + item.name}><Phone size={16} /><span>Позвонить</span></a>}
+                    <button className={"quick-star " + (favorites.includes(item.id) ? "is-favorite" : "")} onClick={() => toggleFavorite(item)} aria-label={favorites.includes(item.id) ? "Убрать из избранного" : "Добавить в избранное"}>
+                      <Star size={17} fill={favorites.includes(item.id) ? "currentColor" : "none"} />
+                    </button>
+                  </div>
+                </article>
+              ))}
+              {!visibleLeads.length && <div className="empty-state">
+                <div className="empty-icon"><Building2 size={22} /></div>
+                <b>{view === "favorites" ? "Пока нет избранных компаний" : view === "results" && !results.length ? "Сначала выполни поиск" : "Компании не найдены"}</b>
+                <span>{view === "favorites" ? "Нажми на звезду в карточке компании, чтобы добавить её сюда." : "Введи запрос, например «кафе», и выбери город."}</span>
+                {view === "favorites" && <button className="secondary-button" onClick={() => setView("results")}>К результатам</button>}
+              </div>}
+            </div>
+            <div className="listfoot">Показано {visibleLeads.length} из {view === "favorites" ? favorites.length : searchTotal} компаний</div>
+          </section>
+
+          {current && <aside className={"detail " + (detailOpen ? "detail-open" : "")}>
+            <div className="detailtop">
+              <button className="detail-back" onClick={() => setDetailOpen(false)}><ArrowLeft size={18} /> Назад к компаниям</button>
+              <span className="detail-label">КАРТОЧКА КОМПАНИИ</span>
+              <button className={"star-button " + (currentFavorite ? "is-favorite" : "")} onClick={() => toggleFavorite(current)} aria-label={currentFavorite ? "Убрать из избранного" : "Добавить в избранное"}>
+                <Star size={19} fill={currentFavorite ? "currentColor" : "none"} />
+              </button>
+            </div>
+            <div className="detailhero">
+              <div className="hero-icon"><Building2 size={26} /></div>
+              <h2>{current.name}</h2>
+              <p>{current.category || "Компания"}{current.city ? " · " + current.city : ""}</p>
+              <span className="source-pill">Источник: {current.source || "2GIS"}</span>
+            </div>
+
+            <div className="contact-actions">
+              {current.phone && <a className="contact-button call-button" href={phoneLink(current.phone)}><Phone size={18} /><span>Позвонить</span></a>}
+              {current.phone && <a className="contact-button whatsapp-button" href={whatsappLink(current)} target="_blank" rel="noreferrer"><MessageCircle size={18} /><span>Написать в WhatsApp</span></a>}
+              {current.email && <a className="contact-button mail-button" href={"mailto:" + current.email}><Mail size={18} /><span>Написать на почту</span></a>}
+              <a className="contact-button map-button" href={mapLink(current)} target="_blank" rel="noreferrer"><Navigation size={18} /><span>Открыть в 2GIS</span><ExternalLink size={14} /></a>
+              {safeWebsite && <a className="contact-button site-button" href={safeWebsite} target="_blank" rel="noreferrer"><Globe size={18} /><span>Открыть сайт</span><ExternalLink size={14} /></a>}
+            </div>
+
+            <div className="detailsection">
+              <h3>Контактная информация</h3>
+              <div className="info"><MapPin size={17} /><span>{current.address || current.city || "Адрес не указан"}</span></div>
+              <div className="info"><Phone size={17} /><span>{current.phone || "Телефон не указан в 2GIS"}</span></div>
+              <div className="info"><Mail size={17} /><span>{current.email || "Электронная почта не указана в 2GIS"}</span></div>
+              <div className="info"><Globe size={17} /><span>{current.website || "Сайт не указан в 2GIS"}</span></div>
+            </div>
+
+            <div className="detailsection">
+              <h3>Работа с лидом</h3>
+              <label className="status-label">Статус
+                <select className="status-select" value={current.status} onChange={event => changeStatus(event.target.value as LeadStatus)}>
+                  {statuses.map(item => <option key={item}>{item}</option>)}
+                </select>
+              </label>
+              <button className={"save-button " + (currentSaved ? "saved" : "")} onClick={() => toggleSaved(current)}>
+                <CheckCircle2 size={18} />{currentSaved ? "Убрать из сохранённых" : "Сохранить лид"}
+              </button>
+            </div>
+            <p className="local-save-note">Сохранённые лиды хранятся в этом браузере на этом устройстве.</p>
+          </aside>}
+        </div>
+
+        <footer>ONECLICK <span>•</span> ПОИСК / 2GIS <span>•</span> ПОИСК В КАЗАХСТАНЕ</footer>
+      </section>
+
+      <nav className="mobile-nav" aria-label="Главная навигация">
+        <button className={view === "search" ? "active" : ""} onClick={() => { setView("search"); setDetailOpen(false); }}><LayoutDashboard size={20} /><span>Обзор</span></button>
+        <button className={view === "results" ? "active" : ""} onClick={() => { setView("results"); setDetailOpen(false); }}><Users size={20} /><span>Найдено</span></button>
+        <button className={view === "favorites" ? "active" : ""} onClick={() => { setView("favorites"); setDetailOpen(false); }}><Star size={20} /><span>Избранное</span></button>
+        <button onClick={signOut}><LogOut size={20} /><span>Выйти</span></button>
+      </nav>
+      {notice && <div className="toast" role="status">{notice}</div>}
+    </main>
+  );
+}
+
+function Brand() {
+  return <div className="brand"><div className="brandmark">1</div><div><b>oneclick</b><small>LEAD PLATFORM</small></div></div>;
 }
