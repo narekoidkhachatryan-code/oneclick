@@ -134,7 +134,7 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
   const city = String(req.query.city || "").trim();
   if (!query) return res.status(400).json({ error: "Укажите поисковый запрос" });
   const page = Math.max(Number(req.query.page) || 1, 1);
-  const pageSize = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+  const pageSize = Math.min(Math.max(Number(req.query.limit) || 10, 1), 10);
   const targetCities = city ? [city] : ["Алматы", "Астана", "Шымкент", "Караганда", "Актобе"];
 
   try {
