@@ -34,6 +34,86 @@ app.get("/health", async (_req, res) => {
   if (error) return res.status(503).json({ status: "error", database: error.message });
   res.json({ status: "ok", database: "connected" });
 });
+const regionCache = new Map();
+
+async function resolve2gisRegion(city, apiKey) {
+  const cacheKey = city.toLocaleLowerCase("ru-KZ");
+  if (regionCache.has(cacheKey)) return regionCache.get(cacheKey);
+
+  const url = new URL("https://catalog.api.2gis.com/2.0/region/search");
+  url.searchParams.set("q", city);
+  url.searchParams.set("locale", "ru_KZ");
+  url.searchParams.set("key", apiKey);
+
+  const response = await fetch(url);
+  const payload = await response.json();
+  if (!response.ok || payload?.meta?.code !== 200) {
+    return { error: payload?.meta?.code || response.status };
+  }
+
+  const normalize = value => String(value || "").toLocaleLowerCase("ru-KZ").replace(/ё/g, "е").trim();
+  const regions = (payload.result?.items || []).filter(item => item.type === "region" && item.id);
+  const region = regions.find(item => normalize(item.name) === normalize(city)) || regions[0];
+  if (!region) return { error: "REGION_NOT_FOUND" };
+
+  const result = { id: String(region.id), name: region.name || city };
+  regionCache.set(cacheKey, result);
+  return result;
+}
+
+async function search2gisRegion(query, city, apiKey, page, pageSize) {
+  let lastCode = "UNKNOWN";
+  const region = await resolve2gisRegion(city, apiKey);
+  if (region.error) return { error: region.error };
+
+  const fieldSets = [
+    "items.full_address_name,items.contact_groups,items.rubrics,items.point",
+    "items.full_address_name,items.rubrics,items.point",
+    null
+  ];
+
+  for (let attempt = 0; attempt < fieldSets.length; attempt += 1) {
+    const fields = fieldSets[attempt];
+    const url = new URL("https://catalog.api.2gis.com/3.0/items");
+    url.searchParams.set("q", query);
+    url.searchParams.set("region_id", region.id);
+    url.searchParams.set("type", "branch");
+    url.searchParams.set("page", String(page));
+    url.searchParams.set("page_size", String(pageSize));
+    if (fields) url.searchParams.set("fields", fields);
+    url.searchParams.set("key", apiKey);
+
+    let response;
+    let payload;
+    try {
+      response = await fetch(url);
+      payload = await response.json();
+    } catch (error) {
+      console.error("2GIS request failed", {
+        city,
+        attempt: attempt + 1,
+        errorType: error?.name || "Error"
+      });
+      return { error: "NETWORK_ERROR" };
+    }
+
+    if (response.ok && payload?.meta?.code === 200) {
+      return { payload, city: region.name };
+    }
+
+    lastCode = payload?.meta?.code || response.status;
+    console.warn("2GIS search attempt failed", {
+      city,
+      attempt: attempt + 1,
+      status: response.status,
+      code: lastCode,
+      requestedContacts: Boolean(fields && fields.includes("items.contact_groups"))
+    });
+  }
+
+  return { error: lastCode };
+}
+
 app.get("/api/search/2gis", requireUser, async (req, res) => {
   const apiKey = process.env.TWOGIS_API_KEY;
   if (!apiKey) return res.status(503).json({ error: "Поиск 2GIS пока не настроен" });
@@ -42,57 +122,35 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
   if (!query) return res.status(400).json({ error: "Укажите поисковый запрос" });
   const page = Math.max(Number(req.query.page) || 1, 1);
   const pageSize = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
-  const fieldSets = [
-    "items.full_address_name,items.contact_groups,items.rubrics,items.point",
-    "items.full_address_name,items.rubrics,items.point",
-    null
-  ];
-  let response;
-  let payload;
+  const targetCities = city ? [city] : ["Алматы", "Астана", "Шымкент", "Караганда", "Актобе"];
 
   try {
-    for (let attempt = 0; attempt < fieldSets.length; attempt += 1) {
-      const fields = fieldSets[attempt];
-      const url = new URL("https://catalog.api.2gis.com/3.0/items");
-      url.searchParams.set("q", city ? query + " in " + city + ", Kazakhstan" : query + " in Kazakhstan");
-      url.searchParams.set("type", "branch");
-      url.searchParams.set("page", String(page));
-      url.searchParams.set("page_size", String(pageSize));
-      if (fields) url.searchParams.set("fields", fields);
-      url.searchParams.set("key", apiKey);
+    const uniqueItems = new Map();
+    let total = 0;
+    let lastError = null;
 
-      try {
-        response = await fetch(url);
-        payload = await response.json();
-      } catch (error) {
-        console.error("2GIS request failed", {
-          attempt: attempt + 1,
-          errorType: error?.name || "Error"
-        });
-        return res.status(502).json({ error: "Не удалось связаться с 2GIS", code: "NETWORK_ERROR" });
+    for (const targetCity of targetCities) {
+      const result = await search2gisRegion(query, targetCity, apiKey, page, pageSize);
+      if (result.error) {
+        lastError = result.error;
+        console.warn("2GIS regional search skipped", { city: targetCity, code: result.error });
+        continue;
       }
 
-      if (response.ok && payload?.meta?.code === 200) break;
-
-      console.warn("2GIS search attempt failed", {
-        attempt: attempt + 1,
-        status: response.status,
-        code: payload?.meta?.code || response.status,
-        requestedContacts: Boolean(fields && fields.includes("items.contact_groups"))
-      });
+      const found = result.payload.result?.items || [];
+      total += result.payload.result?.total || found.length;
+      for (const item of found) {
+        const key = item.id || targetCity + ":" + item.name + ":" + (item.address_name || "");
+        if (!uniqueItems.has(key)) uniqueItems.set(key, { ...item, _searchCity: result.city });
+      }
     }
 
-    if (!response?.ok || payload?.meta?.code !== 200) {
-      const code = payload?.meta?.code || response?.status || "UNKNOWN";
-      console.error("2GIS search failed after fallback attempts", {
-        status: response?.status || null,
-        code,
-        attempts: fieldSets.length
-      });
-      return res.status(502).json({ error: "2GIS не выполнил поиск", code });
+    if (!uniqueItems.size && lastError) {
+      console.error("2GIS search failed in all requested regions", { code: lastError });
+      return res.status(502).json({ error: "2GIS не выполнил поиск", code: lastError });
     }
 
-    const items = (payload.result?.items || []).map(item => {
+    const items = Array.from(uniqueItems.values()).map(item => {
       const contacts = (item.contact_groups || []).flatMap(group => group.contacts || []);
       const phone = contacts.find(contact => contact.type === "phone");
       const website = contacts.find(contact => contact.type === "website");
@@ -101,7 +159,7 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
         id: item.id,
         name: item.name,
         category: (item.rubrics || []).map(rubric => rubric.name).filter(Boolean).join(", "),
-        city: city || address.split(",")[0] || "Казахстан",
+        city: item._searchCity || city || address.split(",")[0] || "Казахстан",
         address,
         phone: phone?.value || phone?.text || "",
         website: website?.url || website?.value || "",
@@ -109,7 +167,7 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
         source: "2GIS"
       };
     });
-    res.json({ items, total: payload.result?.total || 0, page, limit: pageSize });
+    res.json({ items, total: total || items.length, page, limit: pageSize });
   } catch (error) {
     console.error("2GIS search handler failed", { errorType: error?.name || "Error" });
     res.status(502).json({ error: "Не удалось обработать ответ 2GIS", code: "HANDLER_ERROR" });
