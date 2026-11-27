@@ -162,7 +162,7 @@ app.get("/api/search/2gis", requireUser, async (req, res) => {
         const normalize = value => String(value || "")
           .toLocaleLowerCase("ru-KZ")
           .replace(/ё/g, "е")
-          .replace(/[^\\p{L}\\p{N}]+/gu, " ")
+          .replace(/[^\p{L}\p{N}]+/gu, " ")
           .trim();
         const nameKey = normalize(item.name);
         const addressKey = normalize(item.full_address_name || item.address_name);
