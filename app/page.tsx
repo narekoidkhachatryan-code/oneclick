@@ -385,7 +385,7 @@ export default function Home() {
           <div className="stat"><span>Без сайта</span><strong>{noWebsiteCount}</strong><small>В последнем поиске</small><Globe className="staticon orange" /></div>
         </div>
 
-        <div className="content">
+        <div className={"content " + (current ? "has-detail" : "no-detail")}>
           <section className="listpanel">
             <div className="listhead">
               <div><h2>{view === "favorites" ? "Избранные компании" : "Поиск компаний"}</h2><p>{view === "favorites" ? "Быстрый доступ к отмеченным лидам." : "Результаты из 2GIS"}</p></div>
