@@ -3,6 +3,19 @@ const express = require("express");
 const cors = require("cors");
 const { createClient } = require("@supabase/supabase-js");
 const app = express();
+app.use((req, res, next) => {
+  if (req.path === "/api/search/2gis" || (req.method === "OPTIONS" && req.path.startsWith("/api/"))) {
+    const origin = req.get("origin") || null;
+    console.log("API request", { method: req.method, path: req.path, origin });
+    res.on("finish", () => console.log("API response", {
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      origin
+    }));
+  }
+  next();
+});
 app.use(cors({ origin: (process.env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean), allowedHeaders: ["Content-Type", "Authorization"], methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"] }));
 app.use(express.json({ limit: "1mb" }));
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY } = process.env;
