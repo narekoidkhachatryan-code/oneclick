@@ -56,9 +56,10 @@ function mapLink(lead: Lead) {
   return "https://2gis.kz/search/" + encodeURIComponent(q);
 }
 
-function baPhoneSearchLink(phone: string) {
+function baSearchLink(lead: Lead) {
   const url = new URL("https://ba.prg.kz/list");
-  url.searchParams.set("text", phone);
+  const query = lead.phone || [lead.name, lead.city].filter(Boolean).join(" ");
+  url.searchParams.set("text", query);
   return url.toString();
 }
 
@@ -498,10 +499,10 @@ export default function Home() {
               {current.phone && <a className="contact-button whatsapp-button" href={whatsappLink(current)} target="_blank" rel="noreferrer"><MessageCircle size={18} /><span>Написать в WhatsApp</span></a>}
               {current.email && <a className="contact-button mail-button" href={"mailto:" + current.email}><Mail size={18} /><span>Написать на почту</span></a>}
               <a className="contact-button map-button" href={mapLink(current)} target="_blank" rel="noreferrer"><Navigation size={18} /><span>Открыть в 2GIS</span><ExternalLink size={14} /></a>
-              {current.phone && <a className="contact-button ba-button" href={baPhoneSearchLink(current.phone)} target="_blank" rel="noopener noreferrer"><Search size={18} /><span>Проверить номер в BA</span><ExternalLink size={14} /></a>}
+              <a className="contact-button ba-button" href={baSearchLink(current)} target="_blank" rel="noopener noreferrer"><Search size={18} /><span>Открыть в BA</span><ExternalLink size={14} /></a>
               {safeWebsite && <a className="contact-button site-button" href={safeWebsite} target="_blank" rel="noreferrer"><Globe size={18} /><span>Открыть сайт</span><ExternalLink size={14} /></a>}
             </div>
-            {current.phone && <p className="lookup-note">BA ищет зарегистрированный телефон компании. Сверь результат по названию и адресу.</p>}
+            <p className="lookup-note">{current.phone ? "BA откроет поиск по телефону. Сверь результат по названию и адресу." : "Телефона в 2GIS нет — BA откроется с поиском по названию и городу."}</p>
 
             <div className="detailsection">
               <h3>Контактная информация</h3>
