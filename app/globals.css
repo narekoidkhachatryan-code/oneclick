@@ -151,6 +151,7 @@ h1 { font-size: 30px; line-height: 1.12; margin: 8px 0 5px; letter-spacing: -1px
 .contact-button { min-height: 44px; border: 1px solid #34394b; background: #171b29; color: #d4d6e0; border-radius: 9px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 9px; font-size: 11px; text-decoration: none; }
 .contact-button:hover { border-color: #7562bc; color: #fff; }
 .contact-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lookup-note { color: #858ba0; font-size: 10px; line-height: 1.5; margin: 10px 0 0; }
 .call-button { background: #15352d; border-color: #245443; color: #a0e3c4; }
 .whatsapp-button { background: #15352d; border-color: #245443; color: #a0e3c4; }
 .map-button { background: #211c3b; border-color: #3b315f; color: #c8bbff; }

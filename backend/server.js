@@ -211,7 +211,7 @@ app.get("/api/companies", requireUser, async (req, res) => {
   const city = String(req.query.city || ""); const status = String(req.query.status || "");
   const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 250);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  let q = admin.from("companies").select("*", { count: "exact" }).order("created_at", { ascending: false }).range(offset, offset + limit - 1);
+  let q = admin.from("companies").select("*", { count: "exact" }).eq("manager_id", req.user.id).order("created_at", { ascending: false }).range(offset, offset + limit - 1);
   if (city) q = q.eq("city", city); if (status) q = q.eq("status", status);
   if (search) q = q.or("name.ilike.%"+search+"%,bin.ilike.%"+search+"%,city.ilike.%"+search+"%");
   const { data, error, count } = await q;
@@ -219,7 +219,7 @@ app.get("/api/companies", requireUser, async (req, res) => {
   res.json({ items: data || [], total: count || 0, limit, offset });
 });
 app.get("/api/companies/:id", requireUser, async (req, res) => {
-  const { data, error } = await admin.from("companies").select("*").eq("id", req.params.id).maybeSingle();
+  const { data, error } = await admin.from("companies").select("*").eq("id", req.params.id).eq("manager_id", req.user.id).maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   if (!data) return res.status(404).json({ error: "Компания не найдена" }); res.json(data);
 });
@@ -232,16 +232,16 @@ app.post("/api/companies", requireUser, async (req, res) => {
   if (error) return res.status(400).json({ error: error.message }); res.status(201).json(data);
 });
 app.patch("/api/companies/:id", requireUser, async (req, res) => {
-  const keys = ["name","city","address","phone","website","source","status","manager_id","notes"];
+  const keys = ["name","city","address","phone","website","source","status","notes"];
   const patch = Object.fromEntries(keys.filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));
   if (!Object.keys(patch).length) return res.status(400).json({ error: "Нет полей для изменения" });
   patch.updated_at = new Date().toISOString();
-  const { data, error } = await admin.from("companies").update(patch).eq("id", req.params.id).select("*").maybeSingle();
+  const { data, error } = await admin.from("companies").update(patch).eq("id", req.params.id).eq("manager_id", req.user.id).select("*").maybeSingle();
   if (error) return res.status(400).json({ error: error.message });
   if (!data) return res.status(404).json({ error: "Компания не найдена" }); res.json(data);
 });
 app.delete("/api/companies/:id", requireUser, async (req, res) => {
-  const { error } = await admin.from("companies").delete().eq("id", req.params.id);
+  const { error } = await admin.from("companies").delete().eq("id", req.params.id).eq("manager_id", req.user.id);
   if (error) return res.status(400).json({ error: error.message }); res.json({ deleted: true });
 });
 app.use((err, _req, res, _next) => { console.error(err); res.status(500).json({ error: "Внутренняя ошибка сервера" }); });
